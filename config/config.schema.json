@@ -12,35 +12,28 @@
         "Remote": {
             "type": "object",
             "required": [
-                "Host",
-                "Port",
-                "User",
-                "SSHKeyPath",
-                "KnownHostsPath",
-                "RemotePath"
+                "EndpointUrl",
+                "User"
             ],
             "properties": {
-                "Host": {
+                "EndpointUrl": {
                     "type": "string",
                     "minLength": 1
-                },
-                "Port": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "maximum": 65535
                 },
                 "User": {
                     "type": "string",
                     "minLength": 1
                 },
-                "SSHKeyPath": {
+                "ApiKey": {
                     "type": "string"
                 },
-                "KnownHostsPath": {
-                    "type": "string"
+                "TimeoutSeconds": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 300
                 },
-                "RemotePath": {
-                    "type": "string"
+                "AllowInsecureHttp": {
+                    "type": "boolean"
                 }
             }
         },
@@ -51,7 +44,8 @@
             ],
             "properties": {
                 "DataDir": {
-                    "type": "string"
+                    "type": "string",
+                    "minLength": 1
                 }
             }
         },
@@ -69,6 +63,12 @@
                     "type": "integer",
                     "minimum": 1
                 },
+                "AutoStartTimer": {
+                    "type": "boolean"
+                },
+                "RetryQueueBefore": {
+                    "type": "boolean"
+                },
                 "Subscriptions": {
                     "type": "array",
                     "items": {
@@ -81,6 +81,9 @@
                                 "type": "string",
                                 "minLength": 1
                             },
+                            "Enabled": {
+                                "type": "boolean"
+                            },
                             "EventIDs": {
                                 "type": "array",
                                 "items": {
@@ -89,6 +92,17 @@
                             }
                         }
                     }
+                }
+            }
+        },
+        "Ui": {
+            "type": "object",
+            "properties": {
+                "KibanaUrl": {
+                    "type": "string"
+                },
+                "MinimizeToTray": {
+                    "type": "boolean"
                 }
             }
         },

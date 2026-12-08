@@ -4,9 +4,11 @@
 *.tmp
 *.ready
 
-# Cau hinh ca nhan (khong commit)
+# Cau hinh ca nhan & secrets (khong commit)
 config/config.local.json
 config.json
+deploy/elk/.env
+.env
 
 # Thu muc runtime
 runtime/

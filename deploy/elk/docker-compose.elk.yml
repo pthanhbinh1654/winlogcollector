@@ -1,7 +1,14 @@
+# =====================================================
+# WinLogCollector — 3-Container Local ELK SIEM Stack
+# Services: Elasticsearch (8.13.4) + Logstash HTTP Ingest (8.13.4) + Kibana (8.13.4)
+# All ports are bound strictly to 127.0.0.1 (local lab safe).
+# Copy .env.example -> .env or run setup-elk.ps1 to generate WINLOG_API_KEY.
+# =====================================================
 services:
   elasticsearch:
     image: docker.elastic.co/elasticsearch/elasticsearch:8.13.4
     container_name: es01
+    restart: "no"
     environment:
       - discovery.type=single-node
       - xpack.security.enabled=false
@@ -9,67 +16,55 @@ services:
     volumes:
       - esdata:/usr/share/elasticsearch/data
     ports:
-      - "9200:9200"
+      - "127.0.0.1:${ELASTIC_PORT:-9200}:9200"
     healthcheck:
       test: ["CMD-SHELL", "curl -sf http://localhost:9200/_cluster/health || exit 1"]
-      interval: 15s
-      timeout: 10s
-      retries: 10
+      interval: 10s
+      timeout: 5s
+      retries: 15
+      start_period: 20s
 
   logstash:
     image: docker.elastic.co/logstash/logstash:8.13.4
     container_name: logstash01
+    restart: "no"
     volumes:
       - ./logstash/pipeline:/usr/share/logstash/pipeline:ro
       - ./logstash/config/logstash.yml:/usr/share/logstash/config/logstash.yml:ro
-      - sftp_incoming:/input:ro
+    ports:
+      - "127.0.0.1:${WINLOG_INGEST_PORT:-8080}:8080"
     depends_on:
       elasticsearch:
         condition: service_healthy
     environment:
       - LS_JAVA_OPTS=-Xms256m -Xmx256m
+      - WINLOG_INGEST_USER=${WINLOG_INGEST_USER:-winlog}
+      - WINLOG_API_KEY=${WINLOG_API_KEY:?WINLOG_API_KEY is required — run setup-elk.ps1 or copy deploy/elk/.env.example to deploy/elk/.env}
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:9600/_node/stats/pipelines || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+      start_period: 25s
 
   kibana:
     image: docker.elastic.co/kibana/kibana:8.13.4
     container_name: kibana01
+    restart: "no"
     ports:
-      - "5601:5601"
+      - "127.0.0.1:${KIBANA_PORT:-5601}:5601"
     environment:
       - ELASTICSEARCH_HOSTS=http://elasticsearch:9200
       - xpack.security.enabled=false
     depends_on:
       elasticsearch:
         condition: service_healthy
-
-  sftp:
-    image: atmoz/sftp:latest
-    container_name: sftp01
-    ports:
-      - "2222:22"
-    volumes:
-      - sftp_incoming:/home/winlog/incoming
-      - ./sftp/ssh_host_ed25519_key:/etc/ssh/ssh_host_ed25519_key:ro
-      - ./sftp/ssh_host_rsa_key:/etc/ssh/ssh_host_rsa_key:ro
-    command: winlog:winlog123:1001
-
-  extractor:
-    image: alpine:latest
-    container_name: extractor01
-    volumes:
-      - sftp_incoming:/incoming
-    restart: always
-    command: >
-      sh -c "apk add --no-cache unzip &&
-             while true; do
-               for f in /incoming/continuous/*.zip /incoming/limited/*.zip; do
-                 if [ -f \"$$f\" ]; then
-                   dir=$$(dirname \"$$f\")
-                   unzip -o -q \"$$f\" -d \"$$dir\" && rm -f \"$$f\"
-                 fi
-               done
-               sleep 3
-             done"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:5601/api/status | grep -q '\"level\":\"available\"' || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
 
 volumes:
   esdata:
-  sftp_incoming:

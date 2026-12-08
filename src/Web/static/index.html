@@ -1,0 +1,512 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>WinLogCollector — Kiểm tra An ninh Windows</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Minimal Sidebar -->
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark">W</div>
+        <div>
+          <div class="brand-name">WinLogCollector</div>
+          <div class="brand-sub" id="lblVersion">v1.0.0</div>
+        </div>
+      </div>
+
+      <nav class="nav">
+        <button class="nav-btn active" data-tab="triage">1. Kiểm tra máy</button>
+        <button class="nav-btn" data-tab="events">2. Soi sâu sự kiện</button>
+        <button class="nav-btn" data-tab="settings">3. Cài đặt &amp; ELK</button>
+      </nav>
+
+      <div class="side-foot">
+        <div class="side-row"><span class="muted">Máy</span><strong id="lblHost">--</strong></div>
+        <div class="side-row"><span class="muted">Quyền</span><span id="badgeAdmin" class="pill neutral">--</span></div>
+        <div class="side-row"><span class="muted">Tự động</span><span id="badgeAutoSide" class="pill neutral">Tắt</span></div>
+        <button id="btnElevateSide" class="btn btn-outline full hidden">Nâng quyền Admin</button>
+        <button id="btnShutdown" class="btn btn-ghost full">Tắt máy chủ</button>
+      </div>
+    </aside>
+
+    <!-- Main Workspace -->
+    <main class="main">
+
+      <!-- ========================================================= -->
+      <!-- TAB 1: GUIDED 3-STEP WORKFLOW (CALM & MINIMALIST)         -->
+      <!-- ========================================================= -->
+      <section id="tab-triage" class="tab-page active">
+        <header class="page-header">
+          <h1>Kiểm tra An ninh Windows</h1>
+          <p class="muted">Làm theo đúng 3 bước từ trên xuống dưới: Chọn nguồn &amp; thời gian → Xem kết luận → Xử lý hoặc xuất báo cáo.</p>
+        </header>
+
+        <!-- STEP 1: CHOOSE SOURCE & TIME -->
+        <section class="step-card">
+          <div class="step-head">
+            <span class="step-num">Bước 1</span>
+            <h2>Chọn nguồn dữ liệu &amp; khoảng thời gian</h2>
+          </div>
+
+          <div class="step1-body">
+            <div class="control-row">
+              <span class="ctrl-label">Nguồn kiểm tra</span>
+              <div class="seg-group" id="sourceModeGroup">
+                <button type="button" class="seg-btn active" data-source="live">Máy tính này</button>
+                <button type="button" class="seg-btn" data-source="evtx">File .evtx offline</button>
+                <button type="button" class="seg-btn" data-source="demo">Chạy thử mẫu tấn công</button>
+              </div>
+            </div>
+
+            <!-- Live Time Filter (including Custom DateTime Range) -->
+            <div id="liveTimeRow" class="control-row">
+              <span class="ctrl-label">Khoảng thời gian</span>
+              <div class="time-controls">
+                <div class="seg-group" id="scanHoursGroup">
+                  <button type="button" class="seg-btn" data-hours="1">1 giờ</button>
+                  <button type="button" class="seg-btn" data-hours="6">6 giờ</button>
+                  <button type="button" class="seg-btn active" data-hours="24">24 giờ</button>
+                  <button type="button" class="seg-btn" data-hours="168">7 ngày</button>
+                  <button type="button" class="seg-btn" data-hours="custom">Tùy chỉnh</button>
+                </div>
+                <div id="customRangeWrap" class="custom-range hidden">
+                  <label class="range-field"><span>Từ</span><input id="inpStartTime" type="datetime-local" class="input input-sm"></label>
+                  <label class="range-field"><span>Đến</span><input id="inpEndTime" type="datetime-local" class="input input-sm"></label>
+                  <div id="lblRangeErr" class="inline-err hidden"></div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Offline EVTX input (shown ONLY when EVTX mode is chosen) -->
+            <div id="evtxInputRow" class="control-row hidden">
+              <span class="ctrl-label">Đường dẫn .evtx</span>
+              <input id="inpEvtxPath" class="input grow" type="text" placeholder="Dán đường dẫn file .evtx hoặc thư mục chứa các file .evtx (vd: C:\Samples\Security.evtx)">
+            </div>
+
+            <!-- Demo hint (shown ONLY when Demo mode is chosen) -->
+            <div id="demoHintRow" class="quiet-note hidden">
+              Chế độ mô phỏng chuỗi tấn công 8 bước an toàn (không tác động máy thật) để bạn xem trước cách công cụ phát hiện, giải mã Base64 và gợi ý xử lý.
+            </div>
+
+            <div class="step1-actions">
+              <button id="btnRunPrimary" class="btn btn-primary">Bắt đầu kiểm tra</button>
+              <span id="valScanMeta" class="muted small">Đang tải dữ liệu ban đầu...</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- STEP 2: CLEAR SUMMARY & EXPANDABLE FINDINGS -->
+        <section class="step-card">
+          <div class="step-head">
+            <span class="step-num">Bước 2</span>
+            <h2>Kết quả &amp; Thực tế máy</h2>
+            <span id="verdictBadge" class="pill neutral" style="margin-left:auto">Đang quét...</span>
+          </div>
+
+          <!-- Clean Verdict Summary -->
+          <div class="verdict-summary">
+            <div id="verdictHeadline" class="verdict-headline">Đang phân tích nhật ký Windows...</div>
+            <p id="verdictExplanation" class="muted">Hệ thống đang kiểm tra nhật ký sự kiện, quyền quản trị và trạng thái bảo vệ thực tế.</p>
+          </div>
+
+          <!-- 3 Quiet Key Metrics -->
+          <div class="metric-strip">
+            <div class="metric-cell">
+              <span class="metric-label">Cảnh báo cần xem</span>
+              <strong id="valAlertCount" class="metric-val">--</strong>
+            </div>
+            <div class="metric-cell">
+              <span class="metric-label">Lỗi hệ thống / App</span>
+              <strong id="valErrorCount" class="metric-val">--</strong>
+            </div>
+            <div class="metric-cell">
+              <span class="metric-label">Độ phủ giám sát thật</span>
+              <strong id="valVisPct" class="metric-val">--</strong>
+            </div>
+            <div class="metric-cell">
+              <span class="metric-label">Sự kiện đã kiểm tra</span>
+              <strong id="valEventCount" class="metric-val">--</strong>
+            </div>
+          </div>
+
+          <!-- Compact Host Reality Rows (Always useful, zero clutter) -->
+          <div id="hostRealityTable" class="reality-list"></div>
+
+          <!-- Findings Accordion (1 line per finding; click to expand details) -->
+          <div class="sub-section">
+            <div class="sub-head">
+              <h3>Chi tiết phát hiện (<span id="lblFindingCount">0</span>)</h3>
+              <div style="display:flex;gap:8px;align-items:center">
+                <button id="btnClearMitreFilter" class="btn btn-ghost btn-sm hidden">Xóa lọc kỹ thuật</button>
+                <span class="muted small">Bấm vào từng dòng để xem giải thích &amp; cách phân biệt</span>
+              </div>
+            </div>
+            <div id="findingsList" class="accordion-list"></div>
+          </div>
+        </section>
+
+        <!-- STEP 3: ACTIONABLE PLAYBOOK (NIST SP 800-61) & ISO 27035 CASE EXPORT -->
+        <section class="step-card">
+          <div class="step-head row-between" style="align-items:center">
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+              <span class="step-num">Bước 3</span>
+              <h2>Playbook ứng cứu (NIST) &amp; Xuất báo cáo</h2>
+            </div>
+            <span id="lblPlaybookProg" class="pill neutral">0/0 bước</span>
+          </div>
+
+          <div id="verdictActions" class="action-list"></div>
+
+          <div class="case-box">
+            <div class="sub-head" style="margin-bottom:8px">
+              <h3>Hồ sơ bàn giao sự cố (ISO 27035 — tự đưa vào báo cáo HTML)</h3>
+              <span id="lblCaseSaved" class="muted small"></span>
+            </div>
+            <div class="case-grid">
+              <label class="field">
+                <span>Kết luận sự cố</span>
+                <select id="selCaseDisposition" class="input input-sm">
+                  <option value="Open">Chưa chốt</option>
+                  <option value="TruePositive">True Positive — Tấn công thật</option>
+                  <option value="FalsePositive">False Positive — Báo nhầm</option>
+                  <option value="Escalate">Cần chuyển tuyến trên (Tier 2)</option>
+                  <option value="Benign">Bình thường / Không có sự cố</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Người xử lý</span>
+                <input id="inpCaseAnalyst" class="input input-sm" type="text" placeholder="vd: SOC Tier 1 / tên bạn">
+              </label>
+              <label class="field full-span">
+                <span>Ghi chú điều tra &amp; bàn giao</span>
+                <textarea id="inpCaseNotes" class="input input-sm case-notes" rows="2" placeholder="Ghi nhận phạm vi ảnh hưởng, hành động đã làm hoặc lý do đóng vụ..."></textarea>
+              </label>
+            </div>
+            <div class="report-bar" style="margin-top:10px">
+              <button type="button" id="btnSaveCase" class="btn btn-outline btn-sm">Lưu hồ sơ</button>
+              <button type="button" id="btnResetCase" class="btn btn-ghost btn-sm">Xóa trắng</button>
+              <a id="btnOpenHtmlReport" class="btn btn-primary btn-sm" href="/api/report/html" target="_blank">Xem báo cáo HTML</a>
+              <a id="btnDlHtmlReport" class="btn btn-ghost btn-sm" href="/api/report/html?download=1">Tải báo cáo HTML (.html)</a>
+            </div>
+          </div>
+
+          <!-- Advanced SOC Details (Collapsed by default so main view stays calm!) -->
+          <details id="advancedDetails" class="adv-details">
+            <summary>Xem thêm phân tích kỹ thuật chuyên sâu (Diễn biến · Ma trận MITRE · Biểu đồ)</summary>
+            <div class="adv-body">
+              <div id="advStoryBox" class="adv-block">
+                <h4>Diễn biến chuỗi sự kiện</h4>
+                <div id="verdictStory" class="story-list"></div>
+                <div id="verdictSuspects" class="chip-row" style="margin-top:10px"></div>
+              </div>
+
+              <div class="adv-block">
+                <h4>Ma trận MITRE ATT&amp;CK (bấm vào mã kỹ thuật để lọc Bước 2)</h4>
+                <div id="mitreEmptyNote" class="muted small hidden">0/9 giai đoạn tấn công bị kích hoạt.</div>
+                <div id="mitreMatrixBox" class="mitre-matrix"></div>
+              </div>
+
+              <div class="two-col">
+                <div class="adv-block">
+                  <h4>Dòng thời gian sự kiện</h4>
+                  <div id="chartTimeline" class="chart-box"></div>
+                </div>
+                <div class="adv-block">
+                  <h4>Phân bố theo kênh Event Log</h4>
+                  <div id="chartChannels" class="bars-box"></div>
+                </div>
+              </div>
+            </div>
+          </details>
+        </section>
+      </section>
+
+      <!-- ========================================================= -->
+      <!-- TAB 2: DEEP INVESTIGATION (EVENTS / TREE / PERSISTENCE)   -->
+      <!-- ========================================================= -->
+      <section id="tab-events" class="tab-page">
+        <header class="page-header row-between">
+          <div>
+            <h1>Soi sâu sự kiện &amp; Máy hiện tại</h1>
+            <p class="muted">Tra cứu nhật ký chi tiết, cây tiến trình, thực thể nghi vấn và các mục tự khởi động cùng Windows.</p>
+          </div>
+          <div class="btn-row-inline">
+            <a class="btn btn-outline btn-sm" href="/api/export/csv">Xuất CSV</a>
+            <a class="btn btn-ghost btn-sm" href="/api/export/jsonl">Xuất JSONL</a>
+          </div>
+        </header>
+
+        <div class="seg-group" id="invSubtabs">
+          <button type="button" class="seg-btn active" data-sub="explorer">Sự kiện chi tiết</button>
+          <button type="button" class="seg-btn" data-sub="proctree">Cây tiến trình</button>
+          <button type="button" class="seg-btn" data-sub="entities">Thực thể &amp; Độ hiếm</button>
+          <button type="button" class="seg-btn" data-sub="persistence">Tự khởi động (Persistence)</button>
+        </div>
+
+        <!-- Sub A: Event Explorer -->
+        <div id="sub-explorer" class="sub-pane active">
+          <div class="step-card">
+            <div class="filter-bar">
+              <input id="inpSearch" class="input grow" type="text" placeholder="Tìm từ khóa, Event ID (4625, 4688, 4104, 7045), user, IP...">
+              <select id="selChannelFilter" class="input" style="width:220px"><option value="">Tất cả kênh</option></select>
+              <div class="seg-group" id="sevFilterGroup">
+                <button type="button" class="seg-btn active" data-sev="ALL">Tất cả</button>
+                <button type="button" class="seg-btn" data-sev="HIGH">Cao</button>
+                <button type="button" class="seg-btn" data-sev="MEDIUM">Trung bình</button>
+                <button type="button" class="seg-btn" data-sev="LOW">Thấp</button>
+              </div>
+            </div>
+            <div class="table-wrap" style="margin-top:12px">
+              <table class="data-table events-table">
+                <thead>
+                  <tr>
+                    <th style="width:152px">Thời gian</th>
+                    <th style="width:86px">Mức độ</th>
+                    <th style="width:170px">Kênh</th>
+                    <th style="width:62px">ID</th>
+                    <th style="width:220px">Ý nghĩa</th>
+                    <th>Tóm tắt (bấm để xem)</th>
+                  </tr>
+                </thead>
+                <tbody id="tbodyEvents"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- Sub B: Process Tree -->
+        <div id="sub-proctree" class="sub-pane">
+          <div class="step-card">
+            <div class="sub-head"><h3>Cây Tiến trình (Event 4688 / Sysmon 1)</h3><span id="lblTreeCount" class="muted small">0 tiến trình</span></div>
+            <div id="procTreeBox" class="tree-list"></div>
+          </div>
+        </div>
+
+        <!-- Sub C: Entities & Rarity -->
+        <div id="sub-entities" class="sub-pane">
+          <div class="two-col">
+            <div class="step-card">
+              <h3>Thực thể nổi bật (bấm để điều tra)</h3>
+              <div id="entityGroupsBox" class="entity-groups" style="margin-top:10px"></div>
+            </div>
+            <div class="step-card">
+              <h3>Xếp hạng Độ hiếm (hiếm nhất lên đầu)</h3>
+              <div class="table-wrap" style="margin-top:10px">
+                <table class="data-table rarity-table">
+                  <thead><tr><th>Loại</th><th>Giá trị</th><th>Lần</th><th>Cảnh báo</th></tr></thead>
+                  <tbody id="tbodyRarity"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Sub D: Live Persistence -->
+        <div id="sub-persistence" class="sub-pane">
+          <div class="step-card">
+            <div class="sub-head">
+              <h3>Kiểm tra chương trình tự khởi động &amp; Quyền Admin</h3>
+              <button id="btnRunPersistence" class="btn btn-primary btn-sm">Quét Persistence ngay</button>
+            </div>
+            <div id="persistenceBox" class="muted small" style="margin-top:8px">Bấm "Quét Persistence ngay" để xem toàn bộ Registry Run/RunOnce, Scheduled Tasks ngoài Microsoft, Services ngoài System32 và thành viên Administrators.</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ========================================================= -->
+      <!-- TAB 3: SETTINGS, RULES, ALERTS & OPTIONAL ELK             -->
+      <!-- ========================================================= -->
+      <section id="tab-settings" class="tab-page">
+        <header class="page-header">
+          <h1>Cài đặt, Quy tắc &amp; Tích hợp ELK</h1>
+          <p class="muted">Tùy chỉnh quy tắc phát hiện, danh sách bỏ qua (Allowlist), gửi cảnh báo Discord/Telegram hoặc kết nối ELK (tùy chọn).</p>
+        </header>
+
+        <div class="seg-group" id="cfgSubtabs">
+          <button type="button" class="seg-btn active" data-csub="rules">Quy tắc &amp; Allowlist</button>
+          <button type="button" class="seg-btn" data-csub="alerts">Cảnh báo &amp; Hẹn giờ</button>
+          <button type="button" class="seg-btn" data-csub="elk">ELK / SIEM (Tùy chọn)</button>
+        </div>
+
+        <!-- Cfg A: Rules & Allowlist -->
+        <div id="csub-rules" class="csub-pane active">
+          <div class="two-col">
+            <div class="step-card">
+              <div class="sub-head">
+                <h3>Bộ quy tắc (<code>rules/*.json</code>)</h3>
+                <input id="inpRuleSearch" class="input input-sm" style="width:190px" placeholder="Lọc theo ID / MITRE...">
+              </div>
+              <div class="table-wrap" style="max-height:380px;margin-top:10px">
+                <table class="data-table">
+                  <thead><tr><th style="width:46px">Bật</th><th style="width:82px">ID</th><th style="width:82px">Mức</th><th>Tên quy tắc</th></tr></thead>
+                  <tbody id="tbodyRules"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="step-card">
+              <h3>Danh sách Bỏ qua (Allowlist)</h3>
+              <div class="filter-bar" style="margin:10px 0">
+                <input id="inpAlRule" class="input input-sm" style="width:90px" value="*" placeholder="Rule ID">
+                <input id="inpAlContains" class="input input-sm grow" placeholder="Chuỗi bỏ qua (vd: EdgeUpdate)">
+                <button id="btnAddAllowlist" class="btn btn-outline btn-sm">Thêm</button>
+              </div>
+              <div class="table-wrap" style="max-height:320px">
+                <table class="data-table">
+                  <thead><tr><th>Rule</th><th>Chứa chuỗi</th><th>Ghi chú</th><th style="width:62px"></th></tr></thead>
+                  <tbody id="tbodyAllowlist"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Cfg B: Alerts & Schedule -->
+        <div id="csub-alerts" class="csub-pane">
+          <div class="two-col">
+            <div class="step-card">
+              <div class="sub-head">
+                <h3>Cảnh báo Discord / Telegram</h3>
+                <label class="chk-inline"><input type="checkbox" id="chkAlertEnabled"> Bật gửi cảnh báo</label>
+              </div>
+              <div class="form-grid" style="margin-top:10px">
+                <label class="field"><span>Mức tối thiểu</span><select id="selAlertSeverity" class="input"><option value="High">High &amp; Critical</option><option value="Critical">Chỉ Critical</option></select></label>
+                <label class="field"><span>Ngưỡng Brute-Force</span><input id="inpBruteThreshold" class="input" type="number" min="2" max="100" value="5"></label>
+                <label class="field full-span"><span>Discord Webhook URL</span><input id="inpDiscordUrl" class="input" type="text" placeholder="https://discord.com/api/webhooks/..."></label>
+                <label class="field"><span>Telegram Bot Token</span><input id="inpTgToken" class="input" type="password" placeholder="123456:ABC..."></label>
+                <label class="field"><span>Telegram Chat ID</span><input id="inpTgChatId" class="input" type="text" placeholder="-100123456789"></label>
+              </div>
+              <div class="btn-row-inline" style="margin-top:12px">
+                <button id="btnSaveAlerts" class="btn btn-primary btn-sm">Lưu cấu hình</button>
+                <button id="btnTestAlert" class="btn btn-outline btn-sm">Gửi thử</button>
+              </div>
+            </div>
+
+            <div class="step-card">
+              <h3>Quét tự động &amp; Task Scheduler</h3>
+              <div class="sub-box" style="margin-top:10px">
+                <div class="row-between">
+                  <div><strong>Quét định kỳ khi mở Web</strong><div class="muted small" id="lblBrowserTimer">Đang tắt</div></div>
+                  <div class="btn-row-inline">
+                    <select id="selAutoMin" class="input input-sm" style="width:86px"><option value="1">1 phút</option><option value="3" selected>3 phút</option><option value="5">5 phút</option><option value="15">15 phút</option></select>
+                    <button id="btnToggleBrowserAuto" class="btn btn-outline btn-sm">Bật</button>
+                  </div>
+                </div>
+              </div>
+              <div class="sub-box" style="margin-top:10px">
+                <strong>Windows Task Scheduler (chạy ngầm quyền SYSTEM)</strong>
+                <div class="task-meta">
+                  <div>Trạng thái: <strong id="lblTaskState">--</strong></div>
+                  <div>Chạy gần nhất: <span id="lblTaskLast">--</span></div>
+                  <div>Kết quả: <span id="lblTaskRes">--</span></div>
+                  <div>Kế tiếp: <span id="lblTaskNext">--</span></div>
+                </div>
+                <div class="btn-row-inline" style="margin-top:8px">
+                  <button id="btnTaskRegister" class="btn btn-outline btn-sm">Đăng ký Task</button>
+                  <button id="btnTaskRun" class="btn btn-ghost btn-sm">Chạy thử</button>
+                  <button id="btnTaskRemove" class="btn btn-ghost btn-sm">Gỡ Task</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Cfg C: Optional ELK / SIEM -->
+        <div id="csub-elk" class="csub-pane">
+          <div class="step-card">
+            <div class="sub-head">
+              <h3>Kết nối ELK 3-Container (HTTP Gzip + 256-bit API Key)</h3>
+              <div class="btn-row-inline">
+                <button id="btnElkRunSetup" class="btn btn-outline btn-sm">Cài ELK 1-Click</button>
+                <a id="btnOpenKibana" class="btn btn-ghost btn-sm" href="http://127.0.0.1:5601/app/dashboards#/view/winlogcollector-soc-overview" target="_blank">Mở Kibana</a>
+                <button id="btnRunElkCycle" class="btn btn-primary btn-sm">Đẩy log ELK ngay</button>
+              </div>
+            </div>
+            <div class="form-grid" style="margin-top:12px">
+              <label class="field"><span>Logstash Endpoint URL</span><input id="inpElkUrl" class="input" type="text"></label>
+              <label class="field"><span>User</span><input id="inpElkUser" class="input" type="text"></label>
+              <label class="field full-span"><span>API Key (256-bit)</span>
+                <div class="btn-row-inline">
+                  <input id="inpElkApiKey" class="input grow" type="password">
+                  <button id="btnRevealKey" class="btn btn-ghost btn-sm">Hiện</button>
+                  <button id="btnSyncEnvKey" class="btn btn-ghost btn-sm">Nạp .env</button>
+                  <button id="btnGenApiKey" class="btn btn-ghost btn-sm">Tạo mới</button>
+                </div>
+              </label>
+              <label class="field"><span>Kibana URL</span><input id="inpKibanaUrl" class="input" type="text"></label>
+              <label class="field"><span>Timeout (giây)</span><input id="inpElkTimeout" class="input" type="number" min="3" max="120" value="15"></label>
+            </div>
+            <div class="btn-row-inline" style="margin-top:12px">
+              <button id="btnSaveElk" class="btn btn-primary btn-sm">Lưu cấu hình ELK</button>
+              <button id="btnTestTcp" class="btn btn-outline btn-sm">Kiểm tra TCP</button>
+              <button id="btnTestAuth" class="btn btn-outline btn-sm">Kiểm tra API Key</button>
+              <button id="btnReloadCfg" class="btn btn-ghost btn-sm">Tải lại config.json</button>
+            </div>
+          </div>
+
+          <div class="step-card">
+            <div class="sub-head">
+              <h3>Kênh thu thập đẩy ELK</h3>
+              <div class="btn-row-inline">
+                <button class="btn btn-ghost btn-sm preset-btn" data-preset="Default">Mặc định</button>
+                <button class="btn btn-ghost btn-sm preset-btn" data-preset="SecuritySOC">SOC</button>
+                <button id="btnSaveSubs" class="btn btn-outline btn-sm">Lưu kênh</button>
+              </div>
+            </div>
+            <div class="table-wrap" style="margin-top:10px">
+              <table class="data-table elk-table">
+                <thead><tr><th style="width:46px">Bật</th><th style="width:260px">Kênh</th><th>Event IDs</th><th style="width:100px">Ckpt</th><th style="width:86px">Thao tác</th></tr></thead>
+                <tbody id="tbodySubs"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="step-card">
+            <div class="sub-head">
+              <h3>Hàng chờ (Queue) &amp; Lịch sử đẩy</h3>
+              <div class="btn-row-inline">
+                <button id="btnRetryAllQueue" class="btn btn-outline btn-sm">Gửi lại Queue</button>
+                <button id="btnRestoreQuar" class="btn btn-ghost btn-sm">Khôi phục cách ly</button>
+                <button id="btnRefreshAll" class="btn btn-ghost btn-sm">Làm mới</button>
+              </div>
+            </div>
+            <div id="lblQueueMeta" class="muted small" style="margin:6px 0">Queue: 0</div>
+            <div class="table-subhead">Hàng chờ chưa gửi được (Queue / Quarantine)</div>
+            <div class="table-wrap" style="max-height:220px;margin-bottom:16px">
+              <table class="data-table elk-table"><thead><tr><th style="width:240px">Gói</th><th style="width:72px">KB</th><th style="width:62px">Thử</th><th>Lỗi</th><th style="width:128px">Thao tác</th></tr></thead><tbody id="tbodyQueue"></tbody></table>
+            </div>
+            <div class="table-subhead">Lịch sử đẩy ELK gần nhất</div>
+            <div class="table-wrap" style="max-height:220px">
+              <table class="data-table elk-table"><thead><tr><th style="width:155px">Thời gian</th><th style="width:120px">Nguồn</th><th style="width:70px">Thu</th><th style="width:70px">Gửi</th><th style="width:70px">Chờ</th><th>Kết quả</th></tr></thead><tbody id="tbodyHistory"></tbody></table>
+            </div>
+          </div>
+
+          <details class="adv-details">
+            <summary>Nhật ký hoạt động nội bộ (System Log)</summary>
+            <div id="liveLogList" class="log-list" style="margin-top:8px"></div>
+          </details>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Slide-Over Inspector Drawer -->
+  <div id="drawerBackdrop" class="drawer-backdrop hidden"></div>
+  <aside id="inspectorDrawer" class="drawer hidden">
+    <div class="drawer-head">
+      <h3 id="drawerTitle">Chi tiết</h3>
+      <button id="btnCloseDrawer" class="btn btn-ghost btn-sm">Đóng</button>
+    </div>
+    <div id="drawerBody" class="drawer-body"></div>
+  </aside>
+
+  <div id="toastWrap" class="toast-wrap"></div>
+
+  <script>window.__WINLOG_TOKEN__ = "__WINLOG_SESSION_TOKEN__";</script>
+  <script src="/app.js"></script>
+</body>
+</html>

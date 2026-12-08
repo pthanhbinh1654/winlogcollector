@@ -1,24 +1,88 @@
-# =====================================================
+﻿# =====================================================
 # LogCollector.ps1 - Core: Thu thap & Parse Event Log
-# Fix P0.2: Added -Oldest to Get-WinEvent for first run
-# Fix P0.4: Break batch if event write fails (prevents checkpoint jump)
-# Fix P0.5: Dispose EventRecord ($ev.Dispose())
-# Fix P0.8: Drain Ready/ .ready files at top of cycle
+# - Oldest-first XPath pagination (EventLogReader)
+# - Safe EventData XML node extraction (no String.GetAttribute bug)
+# - Atomic JSONL (UTF-8 no BOM) & state checkpoint writes
+# - Historical / Lookback queries preserve continuous checkpoints
 # =====================================================
 
 function global:Read-CollectorState {
     param([string]$StateFile)
-    if (Test-Path $StateFile) {
-        try { return Get-Content $StateFile -Raw | ConvertFrom-Json } catch {}
+    if (-not [string]::IsNullOrWhiteSpace($StateFile) -and (Test-Path -Path $StateFile -PathType Leaf)) {
+        try {
+            $raw = Get-Content -Path $StateFile -Raw -ErrorAction Stop
+            if (-not [string]::IsNullOrWhiteSpace($raw)) {
+                return ($raw | ConvertFrom-Json)
+            }
+        }
+        catch {
+            if (Get-Command AddLog -ErrorAction SilentlyContinue) {
+                AddLog "Canh bao: Khong the doc state file '$StateFile' ($($_.Exception.Message)). Khoi tao state rong." "WARNING"
+            }
+        }
     }
     return [pscustomobject]@{}
 }
 
 function global:Write-CollectorState {
-    param([string]$StateFile, [hashtable]$State)
+    param(
+        [Parameter(Mandatory)][string]$StateFile,
+        [Parameter(Mandatory)][hashtable]$State
+    )
+    $parentDir = Split-Path -Path $StateFile -Parent
+    if ($parentDir -and -not (Test-Path $parentDir)) {
+        New-Item -Path $parentDir -ItemType Directory -Force | Out-Null
+    }
     $tmp = "$StateFile.tmp"
-    $State | ConvertTo-Json | Set-Content $tmp -Encoding UTF8 -Force
+    $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+    $json = $State | ConvertTo-Json -Depth 6
+    [System.IO.File]::WriteAllText($tmp, $json, $utf8NoBom)
     Move-Item -Path $tmp -Destination $StateFile -Force
+}
+
+# ---- Helper: Parse EventData XML an toan & nhanh (khong dung XPath full-scan, tranh bug unwrap String) ----
+function global:ConvertFrom-WinEventXml {
+    param(
+        [Parameter(Mandatory)][string]$RawXml
+    )
+    [xml]$xml = $RawXml
+    $eventData = [ordered]@{}
+    $computer = $null
+
+    $root = $xml.DocumentElement
+    if ($null -ne $root) {
+        foreach ($section in $root.ChildNodes) {
+            if ($section.NodeType -ne [System.Xml.XmlNodeType]::Element) { continue }
+            if ($section.LocalName -eq 'System') {
+                foreach ($sysNode in $section.ChildNodes) {
+                    if ($sysNode.NodeType -eq [System.Xml.XmlNodeType]::Element -and $sysNode.LocalName -eq 'Computer') {
+                        $computer = [string]$sysNode.InnerText
+                        break
+                    }
+                }
+            }
+            elseif ($section.LocalName -eq 'EventData') {
+                foreach ($node in $section.ChildNodes) {
+                    if ($node.NodeType -ne [System.Xml.XmlNodeType]::Element -or $node.LocalName -ne 'Data') { continue }
+                    $name = $node.GetAttribute('Name')
+                    if ([string]::IsNullOrWhiteSpace($name)) {
+                        $name = "Data$($eventData.Count)"
+                    }
+                    elseif ($eventData.Contains($name)) {
+                        $suffix = 1
+                        while ($eventData.Contains("${name}_${suffix}")) { $suffix++ }
+                        $name = "${name}_${suffix}"
+                    }
+                    $eventData[$name] = [string]$node.InnerText
+                }
+            }
+        }
+    }
+
+    return [pscustomobject]@{
+        EventData = $eventData
+        Computer  = $computer
+    }
 }
 
 # ---- XML parser: doc theo ten truong, khong dung index ----
@@ -28,50 +92,68 @@ function global:ConvertFrom-WinEventRecord {
         [System.Diagnostics.Eventing.Reader.EventRecord]$EventRecord
     )
     process {
+        $rawXml = $null
         try {
-            [xml]$xml = $EventRecord.ToXml()
-            $eventData = [ordered]@{}
-            foreach ($node in @($xml.Event.EventData.Data)) {
-                $name = $node.GetAttribute('Name')
-                if ([string]::IsNullOrWhiteSpace($name)) { $name = "Data$($eventData.Count)" }
-                $eventData[$name] = [string]$node.'#text'
+            $rawXml = $EventRecord.ToXml()
+            $parsedXml = ConvertFrom-WinEventXml -RawXml $rawXml
+
+            $timeCreatedUtc = if ($null -ne $EventRecord.TimeCreated) {
+                $EventRecord.TimeCreated.ToUniversalTime().ToString('o')
             }
+            else {
+                $null
+            }
+
+            $computer = if (-not [string]::IsNullOrWhiteSpace($parsedXml.Computer)) {
+                $parsedXml.Computer
+            }
+            else {
+                $EventRecord.MachineName
+            }
+
             [pscustomobject]@{
                 SchemaVersion     = '1.0'
                 RecordId          = $EventRecord.RecordId
-                TimeCreatedUtc    = $EventRecord.TimeCreated.ToUniversalTime().ToString('o')
+                TimeCreatedUtc    = $timeCreatedUtc
                 EventId           = $EventRecord.Id
                 Version           = $EventRecord.Version
                 Level             = $EventRecord.Level
                 LevelDisplayName  = $EventRecord.LevelDisplayName
                 ProviderName      = $EventRecord.ProviderName
                 Channel           = $EventRecord.LogName
-                Computer          = [string]$xml.Event.System.Computer
+                Computer          = $computer
                 ProviderProcessId = $EventRecord.ProcessId
                 SystemUserSid     = if ($EventRecord.UserId) { $EventRecord.UserId.Value } else { $null }
                 ActivityId        = if ($EventRecord.ActivityId) { $EventRecord.ActivityId.ToString() } else { $null }
                 Keywords          = $EventRecord.Keywords
-                EventData         = $eventData
-                RawXml            = $EventRecord.ToXml()
+                EventData         = $parsedXml.EventData
+                RawXml            = $rawXml
             }
         }
         catch {
             # Dead-letter: event hong - ghi lai fallback de khong mat RecordId
+            $fallbackXml = if ($null -ne $rawXml) {
+                $rawXml
+            }
+            else {
+                try { $EventRecord.ToXml() } catch { $null }
+            }
             [pscustomobject]@{
                 SchemaVersion = '1.0'
                 RecordId      = $EventRecord.RecordId
                 EventId       = $EventRecord.Id
                 Channel       = $EventRecord.LogName
                 ParseError    = $_.Exception.Message
-                RawXml        = try { $EventRecord.ToXml() } catch { $null }
+                RawXml        = $fallbackXml
             }
         }
     }
 }
 
-function global:Test-WinLogChannelExists {
+function global:Test-WinLogChannel {
     param([string]$Channel)
     if ([string]::IsNullOrWhiteSpace($Channel)) { return $false }
+    $logConfig = $null
     try {
         $logConfig = [System.Diagnostics.Eventing.Reader.EventLogConfiguration]::new($Channel)
         return ($null -ne $logConfig)
@@ -79,81 +161,116 @@ function global:Test-WinLogChannelExists {
     catch {
         return $false
     }
+    finally {
+        if ($null -ne $logConfig) {
+            $logConfig.Dispose()
+        }
+    }
+}
+Set-Alias -Name Test-WinLogChannelExists -Value Test-WinLogChannel -Scope Global
+
+# ---- Build XPath filter (oldest-first, ho tro phan trang theo RecordID + TimeCreated + EventIDs) ----
+function global:New-WinEventXPathQuery {
+    param(
+        [long]$AfterRecordId = 0,
+        [Nullable[DateTime]]$StartTimeUtc = $null,
+        [Nullable[DateTime]]$EndTimeUtc = $null,
+        [int[]]$EventIDs = @()
+    )
+
+    $clauses = [System.Collections.Generic.List[string]]::new()
+
+    if ($AfterRecordId -gt 0) {
+        $clauses.Add("(EventRecordID > $AfterRecordId)")
+    }
+
+    if ($null -ne $StartTimeUtc -and $null -ne $EndTimeUtc) {
+        $s = ([DateTime]$StartTimeUtc).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.fffZ")
+        $e = ([DateTime]$EndTimeUtc).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.fffZ")
+        $clauses.Add("TimeCreated[@SystemTime>='$s' and @SystemTime<='$e']")
+    }
+    elseif ($null -ne $StartTimeUtc) {
+        $s = ([DateTime]$StartTimeUtc).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.fffZ")
+        $clauses.Add("TimeCreated[@SystemTime>='$s']")
+    }
+    elseif ($null -ne $EndTimeUtc) {
+        $e = ([DateTime]$EndTimeUtc).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.fffZ")
+        $clauses.Add("TimeCreated[@SystemTime<='$e']")
+    }
+
+    $validIds = @($EventIDs | Where-Object { $_ -ge 0 } | Select-Object -Unique)
+    if ($validIds.Count -gt 0) {
+        $idOr = ($validIds | ForEach-Object { "EventID=$_" }) -join " or "
+        $clauses.Add("($idOr)")
+    }
+
+    if ($clauses.Count -eq 0) {
+        return "*"
+    }
+    return "*[System[$($clauses -join ' and ')]]"
 }
 
-# ---- Query page theo XPath RecordID (oldest-first) ----
+# ---- Query page theo XPath (oldest-first) ----
 function global:Get-WinEventBatch {
     param(
         [string]$Channel,
         [long]$AfterRecordId = 0,
-        [DateTime]$FallbackStartTime,       # Dung khi chua co checkpoint
-        [Nullable[DateTime]]$StartTime = $null,  # Tu ngay (Custom Range)
-        [Nullable[DateTime]]$EndTime = $null,    # Den ngay (Custom Range)
+        [DateTime]$FallbackStartTime = [DateTime]::UtcNow.AddMinutes(-60),
+        [Nullable[DateTime]]$StartTime = $null,
+        [Nullable[DateTime]]$EndTime = $null,
         [int[]]$EventIDs = @(),
         [int]$BatchSize = 5000
     )
 
-    if (-not (Test-WinLogChannelExists -Channel $Channel)) {
+    if ($BatchSize -lt 1) {
+        return @{ Events = @(); HasMore = $false; Error = "BatchSize phai lon hon hoac bang 1." }
+    }
+
+    if (-not (Test-WinLogChannel -Channel $Channel)) {
         return @{ Events = @(); HasMore = $false; Error = "Event Log Channel '$Channel' không tồn tại trên hệ thống này." }
     }
 
-    if ($StartTime -and $EndTime) {
-        # Custom Date Range mode
-        $filter = @{ LogName = $Channel; StartTime = $StartTime; EndTime = $EndTime }
-        if ($EventIDs.Count -gt 0) { $filter.Id = $EventIDs }
-        try {
-            $events = Get-WinEvent -FilterHashtable $filter -MaxEvents $BatchSize -Oldest -ErrorAction Stop
-            return @{ Events = $events; HasMore = ($events.Count -eq $BatchSize) }
-        }
-        catch {
-            if ($_.Exception.Message -match 'No events' -or $_.Exception.Message -match 'No matching events') {
-                return @{ Events = @(); HasMore = $false }
-            }
-            return @{ Events = @(); HasMore = $false; Error = $_.Exception.Message }
-        }
+    if ($null -ne $StartTime -and $null -ne $EndTime -and ([DateTime]$StartTime) -gt ([DateTime]$EndTime)) {
+        return @{ Events = @(); HasMore = $false; Error = "StartTime khong duoc lon hon EndTime." }
+    }
+
+    $xpath = if ($null -ne $StartTime -or $null -ne $EndTime) {
+        $effectiveEnd = if ($null -ne $EndTime) { $EndTime } else { [DateTime]::UtcNow }
+        New-WinEventXPathQuery -AfterRecordId $AfterRecordId -StartTimeUtc $StartTime -EndTimeUtc $effectiveEnd -EventIDs $EventIDs
     }
     elseif ($AfterRecordId -gt 0) {
-        # Co checkpoint: dung XPath theo RecordID, khong gioi han thoi gian
-        $idFilter = if ($EventIDs.Count -gt 0) {
-            $idOr = ($EventIDs | ForEach-Object { "EventID=$_" }) -join " or "
-            "*[System[(EventRecordID > $AfterRecordId) and ($idOr)]]"
-        }
-        else {
-            "*[System[EventRecordID > $AfterRecordId]]"
-        }
-        try {
-            # ReverseDirection = false => oldest first
-            $query = [System.Diagnostics.Eventing.Reader.EventLogQuery]::new($Channel, [System.Diagnostics.Eventing.Reader.PathType]::LogName, $idFilter)
-            $query.ReverseDirection = $false
-            $reader = [System.Diagnostics.Eventing.Reader.EventLogReader]::new($query)
-            $events = [System.Collections.Generic.List[object]]::new()
-            $count = 0
-            while ($count -lt $BatchSize) {
-                $ev = $reader.ReadEvent()
-                if ($null -eq $ev) { break }
-                $events.Add($ev)
-                $count++
-            }
-            $reader.Dispose()
-            return @{ Events = $events; HasMore = ($count -eq $BatchSize) }
-        }
-        catch {
-            return @{ Events = @(); HasMore = $false; Error = $_.Exception.Message }
-        }
+        New-WinEventXPathQuery -AfterRecordId $AfterRecordId -EventIDs $EventIDs
     }
     else {
-        # Chua co checkpoint: dung FilterHashtable voi FallbackStartTime + -Oldest (Fix P0.2)
-        $filter = @{ LogName = $Channel; StartTime = $FallbackStartTime }
-        if ($EventIDs.Count -gt 0) { $filter.Id = $EventIDs }
-        try {
-            $events = Get-WinEvent -FilterHashtable $filter -MaxEvents $BatchSize -Oldest -ErrorAction Stop
-            return @{ Events = $events; HasMore = ($events.Count -eq $BatchSize) }
+        New-WinEventXPathQuery -StartTimeUtc $FallbackStartTime -EventIDs $EventIDs
+    }
+
+    $reader = $null
+    try {
+        # ReverseDirection = false => oldest first
+        $query = [System.Diagnostics.Eventing.Reader.EventLogQuery]::new(
+            $Channel,
+            [System.Diagnostics.Eventing.Reader.PathType]::LogName,
+            $xpath
+        )
+        $query.ReverseDirection = $false
+        $reader = [System.Diagnostics.Eventing.Reader.EventLogReader]::new($query)
+        $events = [System.Collections.Generic.List[object]]::new()
+        $count = 0
+        while ($count -lt $BatchSize) {
+            $ev = $reader.ReadEvent()
+            if ($null -eq $ev) { break }
+            $events.Add($ev)
+            $count++
         }
-        catch {
-            if ($_.Exception.Message -match 'No events' -or $_.Exception.Message -match 'No matching events') {
-                return @{ Events = @(); HasMore = $false }
-            }
-            return @{ Events = @(); HasMore = $false; Error = $_.Exception.Message }
+        return @{ Events = $events; HasMore = ($count -eq $BatchSize) }
+    }
+    catch {
+        return @{ Events = @(); HasMore = $false; Error = $_.Exception.Message }
+    }
+    finally {
+        if ($null -ne $reader) {
+            $reader.Dispose()
         }
     }
 }
@@ -171,89 +288,122 @@ function global:Invoke-WinLogCollection {
         [int]$BatchSize = 5000
     )
 
-    if (-not (Test-Path $OutputDir)) { New-Item $OutputDir -ItemType Directory -Force | Out-Null }
+    if (-not (Test-Path $OutputDir)) { New-Item -Path $OutputDir -ItemType Directory -Force | Out-Null }
+    $isHistoricalRange = ($null -ne $StartTime -or $null -ne $EndTime)
     $state = Read-CollectorState -StateFile $StateFile
     $stateUpdates = @{}
     $readyFiles = [System.Collections.Generic.List[string]]::new()
     $failedChs = [System.Collections.Generic.List[string]]::new()
     $totalCount = 0
+    $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
 
     # Drain existing .ready files tu chu ky truoc
-    $existingReady = Get-ChildItem $OutputDir -Filter "*.ready" -ErrorAction SilentlyContinue
-    if ($existingReady) {
+    $existingReady = @(Get-ChildItem -Path $OutputDir -Filter "*.ready" -ErrorAction SilentlyContinue)
+    if ($existingReady.Count -gt 0) {
         AddLog "Phuc hoi $($existingReady.Count) file .ready tu chu ky truoc." "WARNING"
         foreach ($f in $existingReady) { $readyFiles.Add($f.FullName) }
     }
 
     foreach ($sub in $Subscriptions) {
         $channel = $sub.Channel
+        if ($null -ne $sub.Enabled -and $sub.Enabled -eq $false) {
+            AddLog "Bo qua channel dang tam tat: $channel" "INFO"
+            continue
+        }
         $eventIds = @($sub.EventIDs)
-        $lastId = if ($state.$channel) { [long]$state.$channel.LastRecordId } else { 0 }
+        $lastId = if (-not $isHistoricalRange -and $state.$channel) { [long]$state.$channel.LastRecordId } else { 0 }
 
-        AddLog "Thu thap channel: $channel (RecordID > $lastId, IDs: $(if($eventIds.Count -gt 0){$eventIds -join ','}else{'tat ca'}))" "INFO"
+        $modeDesc = if ($isHistoricalRange) { "Custom/Lookback" } else { "RecordID > $lastId" }
+        AddLog "Thu thap channel: $channel ($modeDesc, IDs: $(if($eventIds.Count -gt 0){$eventIds -join ','}else{'tat ca'}))" "INFO"
 
         $batchId = [System.Guid]::NewGuid().ToString('N').Substring(0, 8)
-        $chanSafe = $channel -replace '[/\\: ]', '_'
+        $chanSafe = $channel -replace '[/\\: *?"<>|]', '_'
         $batchFile = Join-Path $OutputDir "${HostId}_${chanSafe}_${batchId}.jsonl.tmp"
         $readyFile = [IO.Path]::ChangeExtension($batchFile, ".ready")
 
         $writer = $null
-        $firstId = $null
+        $reader = $null
         $lastWritten = $lastId
         $count = 0
         $channelError = $null
-        $hasMore = $true
 
-        while ($hasMore) {
-            $result = Get-WinEventBatch -Channel $channel -AfterRecordId $lastWritten `
-                -FallbackStartTime $FallbackStartTime -StartTime $StartTime -EndTime $EndTime `
-                -EventIDs $eventIds -BatchSize $BatchSize
-
-            if ($result.Error) { $channelError = $result.Error; break }
-
-            $batch = $result.Events
-            $hasMore = $result.HasMore
-
-            if (-not $batch -or $batch.Count -eq 0) { break }
-
-            if ($null -eq $writer) {
-                $writer = [System.IO.StreamWriter]::new($batchFile, $false, [System.Text.Encoding]::UTF8)
+        try {
+            if (-not (Test-WinLogChannel -Channel $channel)) {
+                $channelError = "Event Log Channel '$channel' không tồn tại trên hệ thống này."
             }
+            elseif ($null -ne $StartTime -and $null -ne $EndTime -and ([DateTime]$StartTime) -gt ([DateTime]$EndTime)) {
+                $channelError = "StartTime khong duoc lon hon EndTime."
+            }
+            else {
+                $xpath = if ($isHistoricalRange) {
+                    $effectiveEnd = if ($null -ne $EndTime) { $EndTime } else { [DateTime]::UtcNow }
+                    New-WinEventXPathQuery -AfterRecordId $lastWritten -StartTimeUtc $StartTime -EndTimeUtc $effectiveEnd -EventIDs $eventIds
+                }
+                elseif ($lastWritten -gt 0) {
+                    New-WinEventXPathQuery -AfterRecordId $lastWritten -EventIDs $eventIds
+                }
+                else {
+                    New-WinEventXPathQuery -StartTimeUtc $FallbackStartTime -EventIDs $eventIds
+                }
 
-            foreach ($ev in $batch) {
-                try {
-                    $parsed = ConvertFrom-WinEventRecord -EventRecord $ev
-                    $writer.WriteLine(($parsed | ConvertTo-Json -Depth 6 -Compress))
-                    if ($null -eq $firstId) { $firstId = $ev.RecordId }
-                    $lastWritten = $ev.RecordId
-                    $count++
-                }
-                catch {
-                    # Fix P0.4: stop batch on write error to avoid checkpoint jump over un-written events
-                    $channelError = "Loi ghi Event RecordId $($ev.RecordId): $_"
-                    break
-                }
-                finally {
-                    # Fix P0.5: Dispose EventRecord to release native handle
-                    try { $ev.Dispose() } catch {}
+                # True event-by-event streaming (low constant memory footprint, oldest-first)
+                $query = [System.Diagnostics.Eventing.Reader.EventLogQuery]::new(
+                    $channel,
+                    [System.Diagnostics.Eventing.Reader.PathType]::LogName,
+                    $xpath
+                )
+                $query.ReverseDirection = $false
+                $reader = [System.Diagnostics.Eventing.Reader.EventLogReader]::new($query)
+
+                while ($true) {
+                    $ev = $reader.ReadEvent()
+                    if ($null -eq $ev) { break }
+                    try {
+                        if ($null -eq $writer) {
+                            $writer = [System.IO.StreamWriter]::new($batchFile, $false, $utf8NoBom)
+                        }
+                        $parsed = ConvertFrom-WinEventRecord -EventRecord $ev
+                        $writer.WriteLine((ConvertTo-Json -InputObject $parsed -Depth 6 -Compress))
+                        $lastWritten = $ev.RecordId
+                        $count++
+                        if ($BatchSize -gt 0 -and ($count % $BatchSize) -eq 0) {
+                            $writer.Flush()
+                        }
+                    }
+                    catch {
+                        $channelError = "Loi ghi Event RecordId $($ev.RecordId): $_"
+                        break
+                    }
+                    finally {
+                        try { $ev.Dispose() } catch { Write-Verbose "EventRecord dispose error: $($_.Exception.Message)" }
+                    }
                 }
             }
-
-            if ($channelError) { break }
         }
-
-        if ($null -ne $writer) { $writer.Flush(); $writer.Close(); $writer.Dispose() }
+        catch {
+            $channelError = $_.Exception.Message
+        }
+        finally {
+            if ($null -ne $reader) {
+                try { $reader.Dispose() } catch { Write-Verbose "Reader dispose error: $($_.Exception.Message)" }
+            }
+            if ($null -ne $writer) {
+                $writer.Flush()
+                $writer.Close()
+                $writer.Dispose()
+            }
+        }
 
         if ($channelError) {
             AddLog "Loi channel ${channel}: $channelError" "ERROR"
             $failedChs.Add($channel)
-            if (Test-Path $batchFile) { Remove-Item $batchFile -ErrorAction SilentlyContinue }
+            if (Test-Path $batchFile) { Remove-Item -Path $batchFile -ErrorAction SilentlyContinue }
             continue
         }
 
         if ($count -eq 0) {
             AddLog "Khong co event moi trong $channel" "INFO"
-            if (Test-Path $batchFile) { Remove-Item $batchFile -ErrorAction SilentlyContinue }
+            if (Test-Path $batchFile) { Remove-Item -Path $batchFile -ErrorAction SilentlyContinue }
             continue
         }
 
@@ -262,7 +412,11 @@ function global:Invoke-WinLogCollection {
         AddLog "Da ghi $count events -> $(Split-Path $readyFile -Leaf)" "SUCCESS"
         $readyFiles.Add($readyFile)
         $totalCount += $count
-        $stateUpdates[$channel] = @{ LastRecordId = $lastWritten; LastEventTimeUtc = [DateTime]::UtcNow.ToString('o') }
+
+        # Chi cap nhat incremental checkpoint trong che do continuous (khong ghi de khi truy van lich su)
+        if (-not $isHistoricalRange) {
+            $stateUpdates[$channel] = @{ LastRecordId = $lastWritten; LastEventTimeUtc = [DateTime]::UtcNow.ToString('o') }
+        }
     }
 
     # Ghi checkpoint chi sau khi file .ready da xac nhan

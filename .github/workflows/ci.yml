@@ -5,29 +5,52 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
 jobs:
   static-analysis:
-    name: PSScriptAnalyzer
+    name: Static Analysis & Asset Validation
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+
+      - name: Validate JSON rules, configs & NDJSON dashboards
+        shell: powershell
+        run: |
+          $jsonFiles = Get-ChildItem -Path rules, config -Filter *.json -Recurse -ErrorAction SilentlyContinue
+          foreach ($f in $jsonFiles) {
+            Get-Content -LiteralPath $f.FullName -Raw -Encoding UTF8 | ConvertFrom-Json | Out-Null
+            Write-Host "OK JSON: $($f.Name)"
+          }
+          if (Test-Path "deploy/elk/kibana/soc-dashboard.ndjson") {
+            Get-Content -LiteralPath "deploy/elk/kibana/soc-dashboard.ndjson" -Encoding UTF8 | Where-Object { $_.Trim() } | ForEach-Object {
+              $_ | ConvertFrom-Json | Out-Null
+            }
+            Write-Host "OK NDJSON: soc-dashboard.ndjson"
+          }
+
+      - name: Validate Web Console JS syntax
+        shell: powershell
+        run: |
+          node --check src/Web/static/app.js
+          Write-Host "OK JS: src/Web/static/app.js"
 
       - name: Install PSScriptAnalyzer
         shell: powershell
         run: Install-Module PSScriptAnalyzer -Force -Scope CurrentUser -Repository PSGallery
 
-      - name: Run static analysis
+      - name: Run PSScriptAnalyzer
         shell: powershell
         run: |
-          $issues = Invoke-ScriptAnalyzer -Path . -Recurse -Severity @('Error','Warning') -ExcludeRule 'PSAvoidUsingWriteHost'
+          $targets = @('Main.ps1', 'setup-elk.ps1', 'src', 'tests') | Where-Object { Test-Path $_ }
+          $issues = @($targets | ForEach-Object { Invoke-ScriptAnalyzer -Path $_ -Recurse -Severity @('Error','Warning') -ExcludeRule 'PSAvoidUsingWriteHost' })
           if ($issues) { $issues | Format-Table RuleName, Severity, ScriptName, Line, Message -AutoSize }
           $errors = $issues | Where-Object { $_.Severity -eq 'Error' }
           if ($errors) {
-            Write-Host "❌ $($errors.Count) error(s) found by PSScriptAnalyzer" -ForegroundColor Red
+            Write-Host "ERROR: $($errors.Count) error(s) found by PSScriptAnalyzer" -ForegroundColor Red
             exit 1
           }
-          Write-Host "✅ No PSScriptAnalyzer errors." -ForegroundColor Green
+          Write-Host "OK: No PSScriptAnalyzer errors." -ForegroundColor Green
 
   unit-tests:
     name: Pester Unit Tests
@@ -40,20 +63,16 @@ jobs:
         shell: powershell
         run: Install-Module Pester -Force -Scope CurrentUser -Repository PSGallery -MinimumVersion 5.0.0
 
-      - name: Run unit tests
+      - name: Run Pester unit tests
         shell: powershell
         run: |
-          if (Test-Path tests) {
-            $config = New-PesterConfiguration
-            $config.Run.Path = 'tests'
-            $config.Output.Verbosity = 'Detailed'
-            $config.TestResult.Enabled = $true
-            $config.TestResult.OutputPath = 'test-results.xml'
-            $result = Invoke-Pester -Configuration $config
-            if ($result.FailedCount -gt 0) { exit 1 }
-          } else {
-            Write-Host "No tests directory found." -ForegroundColor Yellow
-          }
+          $config = New-PesterConfiguration
+          $config.Run.Path = 'tests'
+          $config.Output.Verbosity = 'Detailed'
+          $config.TestResult.Enabled = $true
+          $config.TestResult.OutputPath = 'test-results.xml'
+          $result = Invoke-Pester -Configuration $config
+          if ($result.FailedCount -gt 0) { exit 1 }
 
       - name: Upload test results
         if: always()
