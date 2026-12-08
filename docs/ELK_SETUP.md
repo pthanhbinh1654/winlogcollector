@@ -1,6 +1,6 @@
 # ELK Stack Setup Guide (3-Container HTTP Gzip + API Key)
 
-Tài liệu hướng dẫn triển khai nhanh hệ thống **3-Container ELK Stack (Elasticsearch, Logstash HTTP Ingest, Kibana)** cho **WinLogCollector v0.5.0** — loại bỏ hoàn toàn SFTP/OpenSSH và container giải nén trung gian.
+Tài liệu hướng dẫn triển khai nhanh hệ thống **3-Container ELK Stack (Elasticsearch, Logstash HTTP Ingest, Kibana)** cho **WinLogCollector v1.5.0** — loại bỏ hoàn toàn SFTP/OpenSSH và container giải nén trung gian.
 
 ---
 

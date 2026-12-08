@@ -8,7 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [1.5.0] — 2026-12-08
 
-Major feature release transforming WinLogCollector transforming WinLogCollector from a coursework SFTP log shipper into a **Local-First Windows SOC & DFIR Console + Optional 3-Container ELK/SIEM** platform with zero runtime dependencies.
+Major feature release transforming WinLogCollector from a coursework SFTP log shipper into a **Local-First Windows SOC & DFIR Console + Optional 3-Container ELK/SIEM** platform with zero runtime dependencies.
 
 ### Added
 - **Local-First SOC & DFIR Web Console (`http://localhost:8765`)**: Built on native .NET `System.Net.HttpListener` with CSRF token protection (`X-WinLog-Token`), runs without Administrator privileges (1-click UAC elevation to unlock the `Security` channel), and requires no Docker, Node.js, or Python.

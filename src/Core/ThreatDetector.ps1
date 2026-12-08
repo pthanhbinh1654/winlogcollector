@@ -1,4 +1,4 @@
-﻿# =====================================================
+# =====================================================
 # ThreatDetector.ps1 - Industry-Grade Local-First Security Engine (v1.5.0)
 # Inspired by Hayabusa, Zircolite Viewer, Velociraptor & Elastic Security:
 # - External Sigma-compatible Rule Engine (rules/*.json) + Allowlist + Triage Workflow
@@ -1345,7 +1345,7 @@ function global:New-WinLogIncidentVerdict {
                 Priority  = "QUAN TRỌNG"
                 Title     = "Lưu nguyên trạng Báo cáo HTML & Log CSV/JSONL trước khi xóa sửa"
                 Command   = ""
-                Note      = "Chuẩn ISO/IEC 27035: ghi nhận Kết luận + Ghi chú bàn giao bên dưới rồi bấm Xuất báo cáo HTML để lưu hồ sơ điều tra."
+                Note      = "Chuẩn ISO/IEC 27035: ghi nhận Kết luận + Ghi chú bàn giao bên dưới rồi bấm `"Tải báo cáo HTML (.html)`" để lưu hồ sơ điều tra."
             })
     }
 

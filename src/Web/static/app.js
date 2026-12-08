@@ -146,6 +146,17 @@
       $("btnRunPrimary").textContent = sourceMode === "demo"
         ? "Chạy thử mẫu tấn công"
         : (sourceMode === "evtx" ? "Phân tích file .evtx" : "Bắt đầu kiểm tra");
+      if (sourceMode !== "live") {
+        const errEl = $("lblRangeErr");
+        if (errEl) { errEl.textContent = ""; errEl.classList.add("hidden"); }
+      } else {
+        validateCustomRange();
+      }
+      if (currentScan && currentScan.IsDemo && sourceMode !== "demo") {
+        $("valScanMeta").textContent = `${currentScan.SourceLabel || "Demo"} · Kết quả Demo cũ (bấm "${$("btnRunPrimary").textContent}" để quét nguồn đã chọn)`;
+      } else if (currentScan) {
+        $("valScanMeta").textContent = `${currentScan.SourceLabel || "Máy này"} · Cập nhật lúc ${currentScan.ScannedAtLocal || "--"}`;
+      }
     });
   });
 
@@ -156,6 +167,7 @@
       const val = btn.dataset.hours;
       scanHours = val === "custom" ? "custom" : (parseInt(val, 10) || 24);
       $("customRangeWrap").classList.toggle("hidden", scanHours !== "custom");
+      validateCustomRange();
     });
   });
 
@@ -382,8 +394,9 @@
     }
 
     list.forEach((f, idx) => {
+      const isInitiallyOpen = idx === 0;
       const item = document.createElement("div");
-      item.className = "acc-item" + (idx === 0 ? " open" : "");
+      item.className = "acc-item" + (isInitiallyOpen ? " open" : "");
       const st = f.Status || "Open";
       const stLabel = st === "FalsePositive" ? " · [Báo động giả]" : (st === "Resolved" ? " · [Đã xử lý]" : "");
       const decHtml = f.DecodedCommand ? `<div class="decoded-box"><strong>Giải mã Base64:</strong> ${esc(f.DecodedCommand)}</div>` : "";
@@ -391,7 +404,7 @@
       const chips = asArr(f.Entities).map((en) => `<button type="button" class="entity-chip" data-type="${esc(en.Type)}" data-val="${esc(en.Value)}">${esc(en.Type)}: ${esc(en.Value)}</button>`).join("");
 
       item.innerHTML = `
-        <button type="button" class="acc-summary">
+        <button type="button" class="acc-summary" aria-expanded="${isInitiallyOpen ? "true" : "false"}">
           <span class="acc-chev">▸</span>
           <span class="pill ${sevPill(f.Severity)}">${esc(f.Severity)}</span>
           <span class="acc-title">${esc(f.Title)}<span class="muted small">${esc(stLabel)}</span></span>
@@ -418,7 +431,11 @@
         </div>
       `;
 
-      item.querySelector(".acc-summary").addEventListener("click", () => item.classList.toggle("open"));
+      const sumBtn = item.querySelector(".acc-summary");
+      sumBtn.addEventListener("click", () => {
+        const nowOpen = item.classList.toggle("open");
+        sumBtn.setAttribute("aria-expanded", String(nowOpen));
+      });
       item.querySelectorAll(".entity-chip").forEach((c) => c.addEventListener("click", () => openEntityPivot(c.dataset.type, c.dataset.val)));
       item.querySelector(".triage-sel").addEventListener("change", async (ev) => {
         try {
@@ -850,7 +867,7 @@
   async function runLiveScan(silent = false) {
     const chkRange = validateCustomRange();
     if (!chkRange.ok) {
-      if (!silent) toast(chkRange.error, "err");
+      if ($("inpStartTime")) $("inpStartTime").focus();
       return;
     }
     const mySeq = ++scanSeq;
