@@ -1,5 +1,5 @@
 ﻿# =====================================================
-# WebServer.ps1 - Pure PowerShell Local Web Console Server (v1.0.0)
+# WebServer.ps1 - Pure PowerShell Local Web Console Server (v1.5.0)
 # - Zero Node.js / Zero Python / Zero external dependencies
 # - Binds strictly to http://localhost:<Port>/ (works without Admin)
 # - Per-session CSRF token (X-WinLog-Token) protects all POST APIs

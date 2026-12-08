@@ -5,7 +5,7 @@
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '')]
 param()
 
-function global:Get-WinLogVersion { return '1.0.0' }
+function global:Get-WinLogVersion { return '1.5.0' }
 
 function global:Get-WinLogConfigValue {
     param($Object, [string]$Name, $Default = $null)

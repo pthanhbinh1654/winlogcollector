@@ -4,7 +4,7 @@
 
 [🇬🇧 English](README.md) | [🇻🇳 Tiếng Việt](README_VN.md)
 
-[![Release](https://img.shields.io/badge/Version-v1.0.0-blue?style=flat-square)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/Version-v1.5.0-blue?style=flat-square)](CHANGELOG.md)
 [![PowerShell](https://img.shields.io/badge/PowerShell-5.1%2B-5391FE?style=flat-square&logo=powershell)](https://docs.microsoft.com/en-us/powershell/)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20%7C%20Server-0078D6?style=flat-square&logo=windows)](https://www.microsoft.com/windows)
 [![Tests](https://img.shields.io/badge/Pester%20Tests-47%2F47%20Passing-2ea44f?style=flat-square)](tests/Unit/)

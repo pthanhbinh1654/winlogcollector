@@ -1,5 +1,5 @@
 ﻿# =====================================================
-# Main.ps1 - Single Entry Point & Orchestrator v1.0.0
+# Main.ps1 - Single Entry Point & Orchestrator v1.5.0
 # - Default Mode : Instant Local Web Console (http://localhost:8765) — zero Docker/Node/Python required
 # - -LegacyGui   : Classic WinForms Desktop GUI
 # - -Silent      : Unattended Headless Mode for Windows Task Scheduler (Requires Admin)

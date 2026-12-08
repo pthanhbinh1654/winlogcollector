@@ -1,5 +1,5 @@
 ﻿# =====================================================
-# ThreatDetector.ps1 - Industry-Grade Local-First Security Engine (v1.0.0)
+# ThreatDetector.ps1 - Industry-Grade Local-First Security Engine (v1.5.0)
 # Inspired by Hayabusa, Zircolite Viewer, Velociraptor & Elastic Security:
 # - External Sigma-compatible Rule Engine (rules/*.json) + Allowlist + Triage Workflow
 # - Auto Base64 / PowerShell -EncodedCommand Decoder

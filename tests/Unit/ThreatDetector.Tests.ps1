@@ -1,11 +1,11 @@
 ﻿# =====================================================
-# ThreatDetector.Tests.ps1 - Unit Tests for v0.7.0 SOC & DFIR Engine
+# ThreatDetector.Tests.ps1 - Unit Tests for v1.5.0 SOC & DFIR Engine
 # Covers: External Sigma Rules, Base64 Auto-Decode, MITRE Heatmap, Process Tree,
 # Entities/Rarity, Allowlist/Triage State, Demo Attack, Offline .evtx, Persistence, Interactive HTML
 # Compatible with Pester v3.4.0 (Windows PowerShell 5.1) and Pester v5+ (CI)
 # =====================================================
 
-Describe "WinLogCollector v0.7.0 Security Threat Detection & DFIR Engine" {
+Describe "WinLogCollector v1.5.0 Security Threat Detection & DFIR Engine" {
     BeforeAll {
         $script:ProjectRoot = (Resolve-Path "$PSScriptRoot\..\..").Path
         $script:RulesDir = Join-Path $script:ProjectRoot "rules"

@@ -221,7 +221,7 @@
   // ---- Render Status & Config ----
   function renderStatus(data) {
     stateData = data;
-    $("lblVersion").textContent = `v${data.version || "1.0.0"}`;
+    $("lblVersion").textContent = `v${data.version || "1.5.0"}`;
     $("lblHost").textContent = data.computer || "--";
 
     const admBadge = $("badgeAdmin");
